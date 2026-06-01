@@ -18,13 +18,10 @@ from lego.apps.events.exceptions import (
     EventNotReady,
     NoSuchPool,
     NoSuchRegistration,
-    NotRegistered,
     NotRegisteredPhotoConsents,
     RegistrationExists,
-    RegistrationPending,
     RegistrationsExistInPool,
     UnansweredSurveyException,
-    UnregistrationPending,
 )
 from lego.apps.events.permissions import (
     EventPermissionHandler,
@@ -174,13 +171,7 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
         if pool and not self.pools.filter(id=pool.id).exists():
             raise NoSuchPool()
         with transaction.atomic():
-            registration = self.registrations.select_for_update().get_or_create(
-                event=self, user=user
-            )[0]
-            if registration.is_pending():
-                raise RegistrationPending(
-                    f"Registration is pending with status {registration.status}"
-                )
+            registration = self.registrations.get_or_create(event=self, user=user)[0]
             if registration.pool_id:
                 raise RegistrationExists()
 
@@ -315,11 +306,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
         :param registration: The registration that gets evaluated
         :return: The registration (in the chosen pool)
         """
-        if not registration.can_register():
-            raise RegistrationPending(
-                f"Registration status {registration.status} is not valid for registration"
-            )
-
         user: User = registration.user
         penalties: int = 0
 
@@ -402,11 +388,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
         If the user was in a pool, and not in the waiting list,
         notifies the waiting list that there might be a bump available.
         """
-        if not registration.can_unregister():
-            raise UnregistrationPending(
-                f"Registration status {registration.status} is not valid for unregistration"
-            )
-
         current_time = timezone.now()
         if self.unregistration_close_time < current_time:
             raise EventHasClosed()
@@ -478,32 +459,19 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
             with transaction.atomic():
                 first_waiting = self.pop_from_waiting_list(to_pool)
                 if first_waiting:
-                    locked_reg = Registration.objects.select_for_update().get(
-                        pk=first_waiting.pk
-                    )
-                    if not locked_reg.is_stable_registered():
-                        return
-                    old_payment_intent_id = locked_reg.payment_intent_id
                     new_pool: Optional[Pool] = None
                     if to_pool:
                         new_pool = to_pool
                         new_pool.increment()
                     else:
                         for pool in self.pools.select_for_update().all():
-                            if self.can_register(locked_reg.user, pool):
+                            if self.can_register(first_waiting.user, pool):
                                 new_pool = pool
                                 new_pool.increment()
                                 break
-                    locked_reg.clear_payment_fields()
-                    locked_reg.pool = new_pool
-                    locked_reg.save(update_fields=["pool", "payment_intent_id", "payment_status", "payment_idempotency_key", "payment_amount", "payment_amount_refunded", "last_notified_overdue_payment"])
-                    handle_event(locked_reg, "bump")
-                    if old_payment_intent_id:
-                        transaction.on_commit(
-                            lambda: _cancel_stale_payment_after_commit(
-                                locked_reg.id, old_payment_intent_id
-                            )
-                        )
+                    first_waiting.pool = new_pool
+                    first_waiting.save(update_fields=["pool"])
+                    handle_event(first_waiting, "bump")
 
     def early_bump(self, opening_pool: Pool) -> None:
         """
@@ -516,23 +484,12 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
         for reg in self.waiting_registrations:
             if opening_pool.is_full:
                 break
-            with transaction.atomic():
-                locked_reg = Registration.objects.select_for_update().get(pk=reg.pk)
-                if not locked_reg.is_stable_registered():
-                    continue
-                if self.heed_penalties and locked_reg.user.number_of_penalties() >= 3:
-                    continue
-                if self.can_register(locked_reg.user, opening_pool, future=True):
-                    old_payment_intent_id = locked_reg.payment_intent_id
-                    locked_reg.clear_payment_fields()
-                    locked_reg.pool = opening_pool
-                    locked_reg.save(update_fields=["pool", "payment_intent_id", "payment_status", "payment_idempotency_key", "payment_amount", "payment_amount_refunded", "last_notified_overdue_payment"])
-                    handle_event(locked_reg, "bump")
-                    if old_payment_intent_id:
-                        transaction.on_commit(
-                            lambda rid=locked_reg.id, piid=old_payment_intent_id:
-                                _cancel_stale_payment_after_commit(rid, piid)
-                        )
+            if self.heed_penalties and reg.user.number_of_penalties() >= 3:
+                continue
+            if self.can_register(reg.user, opening_pool, future=True):
+                reg.pool = opening_pool
+                reg.save()
+                handle_event(reg, "bump")
         self.check_for_bump_or_rebalance(opening_pool)
 
     def bump_on_pool_creation_or_expansion(self) -> None:
@@ -549,23 +506,12 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
             for reg in self.waiting_registrations:
                 if self.is_full or pool.is_full:
                     break
-                with transaction.atomic():
-                    locked_reg = Registration.objects.select_for_update().get(pk=reg.pk)
-                    if not locked_reg.is_stable_registered():
-                        continue
-                    if self.heed_penalties and locked_reg.user.number_of_penalties() >= 3:
-                        continue
-                    if self.can_register(locked_reg.user, pool, future=True):
-                        old_payment_intent_id = locked_reg.payment_intent_id
-                        locked_reg.clear_payment_fields()
-                        locked_reg.pool = pool
-                        locked_reg.save(update_fields=["pool", "payment_intent_id", "payment_status", "payment_idempotency_key", "payment_amount", "payment_amount_refunded", "last_notified_overdue_payment"])
-                        handle_event(locked_reg, "bump")
-                        if old_payment_intent_id:
-                            transaction.on_commit(
-                                lambda rid=locked_reg.id, piid=old_payment_intent_id:
-                                    _cancel_stale_payment_after_commit(rid, piid)
-                            )
+                if self.heed_penalties and reg.user.number_of_penalties() >= 3:
+                    continue
+                if self.can_register(reg.user, pool, future=True):
+                    reg.pool = pool
+                    reg.save()
+                    handle_event(reg, "bump")
             self.check_for_bump_or_rebalance(pool)
 
     def try_to_rebalance(self, open_pool: Pool) -> None:
@@ -645,8 +591,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
 
         if to_pool:
             for registration in self.waiting_registrations:
-                if registration.status != constants.SUCCESS_REGISTER:
-                    continue
                 if self.heed_penalties:
                     penalties: int = registration.user.number_of_penalties()
                     earliest_reg: Optional[date] = self.get_earliest_registration_time(
@@ -661,8 +605,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
 
         if self.heed_penalties:
             for registration in self.waiting_registrations:
-                if registration.status != constants.SUCCESS_REGISTER:
-                    continue
                 penalties = registration.user.number_of_penalties()
                 earliest_reg = self.get_earliest_registration_time(
                     registration.user, None, penalties
@@ -671,10 +613,7 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
                     return registration
             return None
 
-        reg = self.waiting_registrations.first()
-        if reg and reg.status != constants.SUCCESS_REGISTER:
-            return None
-        return reg
+        return self.waiting_registrations.first()
 
     @staticmethod
     def has_pool_permission(user: User, pool: Pool) -> bool:
@@ -830,7 +769,7 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
         return self.registrations.filter(
             pool=None,
             unregistration_date=None,
-            status=constants.SUCCESS_REGISTER,
+            status__in=[constants.SUCCESS_REGISTER, constants.FAILURE_UNREGISTER],
         )
 
     @property
@@ -925,13 +864,6 @@ class Pool(BasisModel):
         return self.name
 
 
-def _cancel_stale_payment_after_commit(registration_id: int, payment_intent_id: str) -> None:
-    from lego.apps.events.tasks import async_cancel_payment
-    async_cancel_payment.delay(
-        registration_id, payment_intent_id=payment_intent_id
-    )
-
-
 class Registration(BasisModel):
     """
     A registration for an event. Can be connected to either a pool or a waiting list.
@@ -994,12 +926,7 @@ class Registration(BasisModel):
 
     @property
     def can_pay(self) -> bool:
-        return (
-            self.is_admitted
-            and self.event.is_priced
-            and self.event.use_stripe
-            and self.status == constants.SUCCESS_REGISTER
-        )
+        return self.is_admitted and self.event.is_priced and self.event.use_stripe
 
     def validate(self) -> None:
         if self.pool and self.unregistration_date:
@@ -1086,22 +1013,13 @@ class Registration(BasisModel):
         return self.add_to_waiting_list()
 
     def add_direct_to_pool(self, pool: Pool, **kwargs: Any) -> Registration:
-        old_payment_intent_id = self.payment_intent_id
-        self.clear_payment_fields()
-        reg = self.set_values(
+        return self.set_values(
             pool=pool,
             registration_date=timezone.now(),
             unregistration_date=None,
             status=constants.SUCCESS_REGISTER,
             **kwargs,
         )
-        if old_payment_intent_id:
-            transaction.on_commit(
-                lambda: _cancel_stale_payment_after_commit(
-                    self.id, old_payment_intent_id
-                )
-            )
-        return reg
 
     def add_to_waiting_list(self, **kwargs: Any) -> Registration:
         return self.set_values(
@@ -1112,51 +1030,20 @@ class Registration(BasisModel):
             **kwargs,
         )
 
-    def can_register(self) -> bool:
-        return self.status in [
-            constants.PENDING_REGISTER,
-            constants.SUCCESS_UNREGISTER,
-            constants.FAILURE_REGISTER,
-            constants.FAILURE_UNREGISTER,
-        ]
-
-    def can_unregister(self) -> bool:
-        return self.status in [
-            constants.PENDING_UNREGISTER,
-            constants.SUCCESS_REGISTER,
-            constants.FAILURE_UNREGISTER,
-        ]
-
-    def is_pending(self) -> bool:
-        return self.status in [constants.PENDING_REGISTER, constants.PENDING_UNREGISTER]
-
-    def is_stable_registered(self) -> bool:
-        return (
-            self.status == constants.SUCCESS_REGISTER
-            and self.unregistration_date is None
-        )
-
-    def clear_payment_fields(self, mark_canceled: bool = False) -> None:
-        self.payment_intent_id = None
-        self.payment_idempotency_key = None
-        self.payment_amount = 0
-        self.payment_amount_refunded = 0
-        self.last_notified_overdue_payment = None
-        if mark_canceled:
-            self.payment_status = constants.PAYMENT_CANCELED
-
     def unregister(
         self,
         is_merged: bool = False,
         updated_by: Optional[User] = None,
         admin_unregistration_reason: str = "",
     ) -> Registration:
+        # Unfollow event
         followEvent = FollowEvent.objects.filter(
             follower=self.user, target=self.event
         ).first()
         if followEvent is not None:
             followEvent.delete()
 
+        # We do not care about the counter if the event is merged or pool is None
         if self.pool and not is_merged:
             with transaction.atomic():
                 locked_pool: Pool = Pool.objects.select_for_update().get(

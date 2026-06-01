@@ -36,6 +36,9 @@ class File(TimeStampModel):
 
     def upload_done(self):
         with threadlocal.tmp_bind(log, file=self.key) as tmp_log:
+            if self.state != PENDING_UPLOAD:
+                tmp_log.warn("file_upload_state_failure", reason="invalid_state", current_state=self.state)
+                return
             if self.exist_on_remote():
                 self.state = READY
                 self.save()

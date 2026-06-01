@@ -4,7 +4,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from django.core.validators import URLValidator
 from rest_framework import serializers
 
-from lego.apps.files.constants import IMAGE
+from lego.apps.files.constants import IMAGE, READY
 from lego.apps.files.thumbor import generate_url
 
 from .models import File
@@ -19,6 +19,8 @@ class FileField(serializers.PrimaryKeyRelatedField):
         "does_not_exist": 'Invalid pk "{pk_value}" - object does not exist.',
         "incorrect_type": "Incorrect type. Expected pk value, received {data_type}.",
         "incorrect_token": "Incorrect file token, you cannot access this file.",
+        "not_ready": "This file is not ready for use.",
+        "wrong_type": "This file type is not allowed here.",
     }
     allowed_types = None
 
@@ -28,9 +30,7 @@ class FileField(serializers.PrimaryKeyRelatedField):
         self.access_granted = False
 
     def get_queryset(self):
-        if not self.allowed_types:
-            return File.objects.all()
-        return File.objects.filter(file_type__in=self.allowed_types)
+        return File.objects.all()
 
     def use_pk_only_optimization(self):
         return True
@@ -42,7 +42,6 @@ class FileField(serializers.PrimaryKeyRelatedField):
         if data is None:
             data = ""
 
-        # Remove urls, url is not valid as a file
         self.access_granted = False
         try:
             url_validator(str(data))
@@ -68,6 +67,12 @@ class FileField(serializers.PrimaryKeyRelatedField):
 
             if file.token != token and not self.access_granted:
                 self.fail("incorrect_token")
+
+            if file.state != READY:
+                self.fail("not_ready")
+
+            if self.allowed_types and file.file_type not in self.allowed_types:
+                self.fail("wrong_type")
 
             return file
         except ObjectDoesNotExist:

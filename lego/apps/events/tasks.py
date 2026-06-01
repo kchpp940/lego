@@ -87,15 +87,6 @@ def async_register(self, registration_id, logger_context=None):
             self.registration = Registration.objects.select_for_update().get(
                 id=registration_id
             )
-
-            if self.registration.status != constants.PENDING_REGISTER:
-                log.info(
-                    "registration_skipped_wrong_status",
-                    registration_id=registration_id,
-                    current_status=self.registration.status,
-                )
-                return
-
             self.registration.event.register(self.registration)
             transaction.on_commit(
                 lambda: notify_event_registration(
@@ -115,11 +106,6 @@ def async_register(self, registration_id, logger_context=None):
             exception=e,
             registration_id=self.registration.id,
         )
-        with transaction.atomic():
-            reg = Registration.objects.select_for_update().get(id=registration_id)
-            if reg.status == constants.PENDING_REGISTER:
-                reg.status = constants.FAILURE_REGISTER
-                reg.save()
     except (ValueError, IntegrityError) as e:
         log.error(
             "registration_error", exception=e, registration_id=self.registration.id
@@ -131,23 +117,10 @@ def async_register(self, registration_id, logger_context=None):
 def async_unregister(self, registration_id, logger_context=None):
     self.setup_logger(logger_context)
 
+    registration = Registration.objects.get(id=registration_id)
+    pool_id = registration.pool_id
     try:
         with transaction.atomic():
-            registration = Registration.objects.select_for_update().get(
-                id=registration_id
-            )
-
-            if registration.status != constants.PENDING_UNREGISTER:
-                log.info(
-                    "unregistration_skipped_wrong_status",
-                    registration_id=registration_id,
-                    current_status=registration.status,
-                )
-                return
-
-            payment_intent_id = registration.payment_intent_id
-            payment_status = registration.payment_status
-            pool_id = registration.pool_id
             registration.event.unregister(registration)
             activation_time = registration.event.get_earliest_registration_time(
                 registration.user
@@ -160,41 +133,34 @@ def async_unregister(self, registration_id, logger_context=None):
                     activation_time=activation_time,
                 )
             )
-
         if (
-            payment_intent_id
-            and payment_status != constants.PAYMENT_SUCCESS
+            registration.payment_intent_id
+            and registration.payment_status != constants.PAYMENT_SUCCESS
         ):
-            async_cancel_payment.delay(registration_id, payment_intent_id=payment_intent_id)
+            async_cancel_payment.delay(registration_id)
         log.info("unregistration_success", registration_id=registration.id)
     except EventHasClosed as e:
         log.warn(
             "unregistration_tried_after_started",
             exception=e,
-            registration_id=registration_id,
+            registration_id=registration.id,
         )
-        with transaction.atomic():
-            reg = Registration.objects.select_for_update().get(id=registration_id)
-            if reg.status == constants.PENDING_UNREGISTER:
-                reg.status = constants.FAILURE_UNREGISTER
-                reg.save()
-                notify_user_registration(
-                    constants.SOCKET_UNREGISTRATION_FAILURE,
-                    reg,
-                    error_message="Avregistrering er stengt",
-                )
+        registration.status = constants.FAILURE_UNREGISTER
+        registration.save()
+        notify_user_registration(
+            constants.SOCKET_UNREGISTRATION_FAILURE,
+            registration,
+            error_message="Avregistrering er stengt",
+        )
     except IntegrityError as e:
-        log.error("unregistration_error", exception=e, registration_id=registration_id)
-        with transaction.atomic():
-            reg = Registration.objects.select_for_update().get(id=registration_id)
-            if reg.status == constants.PENDING_UNREGISTER:
-                reg.status = constants.FAILURE_UNREGISTER
-                reg.save()
-                notify_user_registration(
-                    constants.SOCKET_UNREGISTRATION_FAILURE,
-                    reg,
-                    error_message="Avregistrering feilet",
-                )
+        log.error("unregistration_error", exception=e, registration_id=registration.id)
+        registration.status = constants.FAILURE_UNREGISTER
+        registration.save()
+        notify_user_registration(
+            constants.SOCKET_UNREGISTRATION_FAILURE,
+            registration,
+            error_message="Avregistrering feilet",
+        )
 
 
 @celery_app.task(base=AbakusTask, bind=True)
@@ -204,14 +170,6 @@ def async_retrieve_payment(self, registration_id, logger_context=None):
     If the client_secret is provided, this is returned directly
     """
     self.registration = Registration.objects.get(id=registration_id)
-
-    if not self.registration.is_stable_registered():
-        log.warn(
-            "async_retrieve_payment_skipped_invalid_status",
-            registration_id=registration_id,
-            status=self.registration.status,
-        )
-        return
 
     if self.registration.payment_intent_id is None:
         log.error(
@@ -295,14 +253,6 @@ def async_initiate_payment(self, registration_id, logger_context=None):
     self.registration = Registration.objects.get(id=registration_id)
     event = self.registration.event
 
-    if not self.registration.is_stable_registered():
-        log.warn(
-            "async_initiate_payment_skipped_invalid_status",
-            registration_id=registration_id,
-            status=self.registration.status,
-        )
-        return
-
     if not self.registration.payment_idempotency_key:
         self.registration.payment_idempotency_key = uuid.uuid4()
         self.registration.save()
@@ -351,65 +301,29 @@ def async_initiate_payment(self, registration_id, logger_context=None):
 
 
 @celery_app.task(bind=True, base=AbakusTask)
-def async_cancel_payment(self, registration_id, payment_intent_id=None, logger_context=None):
+def async_cancel_payment(self, registration_id, logger_context=None):
     """
     Cancel a Stripe payment intent connected to a users registration.
-    If payment_intent_id is provided, it's used as fallback in case the
-    registration no longer has one stored.
-
-    When a stale intent_id is passed, local fields are only cleared if the
-    registration still holds that same intent. If a new payment has already
-    been created (intent mismatch), only the external Stripe intent is
-    canceled — local state is left untouched.
     """
     self.setup_logger(logger_context)
 
-    with transaction.atomic():
-        registration = Registration.objects.select_for_update().get(id=registration_id)
+    registration = Registration.objects.get(id=registration_id)
 
-        intent_id = registration.payment_intent_id or payment_intent_id
+    if registration.payment_intent_id is None:
+        log.error(
+            "Attempting to cancel a payment intent that does not exist",
+            registration=registration.id,
+        )
+        raise ValueError("Payment intent does not exist")
 
-        if intent_id is None:
-            log.error(
-                "Attempting to cancel a payment intent that does not exist",
-                registration=registration.id,
-            )
-            return
-
-        if registration.status == constants.SUCCESS_REGISTER:
-            log.warn(
-                "async_cancel_payment_skipped_active_registration",
-                registration_id=registration_id,
-                status=registration.status,
-            )
-            return
-
-        try:
-            stripe.PaymentIntent.cancel(intent_id)
-            log.info(
-                "stripe_payment_intent_cancel_success",
-                registration_id=registration_id,
-                payment_intent_id=intent_id,
-            )
-        except stripe.error.InvalidRequestError as e:
-            log.error(
-                "Exception when attempting to cancel a payment intent",
-                exception=e,
-                registration=registration.id,
-            )
-
-        stale_intent_id = payment_intent_id
-        if stale_intent_id and registration.payment_intent_id != stale_intent_id:
-            log.info(
-                "async_cancel_payment_intent_mismatch_skipped_local_clear",
-                registration_id=registration_id,
-                stale_intent_id=stale_intent_id,
-                current_intent_id=registration.payment_intent_id,
-            )
-            return
-
-        registration.clear_payment_fields(mark_canceled=True)
-        registration.save()
+    try:
+        stripe.PaymentIntent.cancel(registration.payment_intent_id)
+    except stripe.error.InvalidRequestError as e:
+        log.error(
+            "Exception when attempting to cancel a payment intent",
+            exception=e,
+            registration=registration.id,
+        )
 
 
 @celery_app.task(serializer="json", bind=True, base=AbakusTask)
@@ -422,22 +336,11 @@ def save_and_notify_payment(self, result, registration_id, logger_context=None):
     self.setup_logger(logger_context)
 
     try:
-        with transaction.atomic():
-            registration = Registration.objects.select_for_update().get(
-                id=registration_id
-            )
-            if not registration.is_stable_registered():
-                log.warn(
-                    "save_and_notify_payment_skipped_invalid_status",
-                    registration_id=registration_id,
-                    status=registration.status,
-                )
-                return
-
-            registration.payment_intent_id = result["id"]
-            registration.payment_amount = result["amount"]
-            registration.payment_intent_status = result["status"]
-            registration.save()
+        registration = Registration.objects.get(id=registration_id)
+        registration.payment_intent_id = result["id"]
+        registration.payment_amount = result["amount"]
+        registration.payment_intent_status = result["status"]
+        registration.save()
 
     except IntegrityError as e:
         log.error(
@@ -487,10 +390,6 @@ def stripe_webhook_event(self, event_id, event_type, logger_context=None):
     """
     Task that handles webhook events from Stripe, and updates the users registration in accordance
     with the payment status.
-
-    Local state is only updated if the incoming Stripe intent_id matches the one currently
-    stored on the registration. This prevents stale webhooks from cancel/old payments from
-    overwriting newer payment state after re-registration or bump.
     """
     self.setup_logger(logger_context)
     event = stripe.Event.retrieve(event_id)
@@ -503,99 +402,52 @@ def stripe_webhook_event(self, event_id, event_type, logger_context=None):
         serializer = StripePaymentIntentSerializer(data=event.data["object"])
         serializer.is_valid(raise_exception=True)
 
-        incoming_intent_id = serializer.data["id"]
         metadata = serializer.data["metadata"]
-        with transaction.atomic():
-            registration = Registration.objects.select_for_update().filter(
-                event_id=metadata["EVENT_ID"], user__id=metadata["USER_ID"]
-            ).first()
-            if not registration:
-                log.error("stripe_webhook_error", event_id=event_id, metadata=metadata)
-                raise WebhookDidNotFindRegistration(event_id, metadata)
+        registration = Registration.objects.filter(
+            event_id=metadata["EVENT_ID"], user__id=metadata["USER_ID"]
+        ).first()
+        if not registration:
+            log.error("stripe_webhook_error", event_id=event_id, metadata=metadata)
+            raise WebhookDidNotFindRegistration(event_id, metadata)
 
-            if registration.payment_intent_id != incoming_intent_id:
-                log.warn(
-                    "stripe_webhook_intent_mismatch",
-                    event_id=event_id,
-                    registration_id=registration.id,
-                    incoming_intent_id=incoming_intent_id,
-                    current_intent_id=registration.payment_intent_id,
-                )
-                return
+        registration.payment_amount = serializer.data["amount"]
+        # We update the payment status based on the stripe event type
+        if event_type == constants.STRIPE_EVENT_INTENT_SUCCESS:
+            registration.payment_status = constants.PAYMENT_SUCCESS
+            notify_user_payment(
+                constants.SOCKET_PAYMENT_SUCCESS,
+                registration,
+                success_message="Betaling godkjent",
+            )
+        elif event_type == constants.STRIPE_EVENT_INTENT_PAYMENT_FAILED:
+            registration.payment_status = constants.PAYMENT_FAILURE
+            notify_user_payment(
+                constants.SOCKET_PAYMENT_FAILURE,
+                registration,
+                error_message="Betaling feilet",
+            )
+        elif event_type == constants.STRIPE_EVENT_INTENT_PAYMENT_CANCELED:
+            registration.payment_status = constants.PAYMENT_CANCELED
+            registration.payment_intent_id = None
+            registration.payment_idempotency_key = None
 
-            if registration.status != constants.SUCCESS_REGISTER:
-                log.warn(
-                    "stripe_webhook_skipped_invalid_status",
-                    event_id=event_id,
-                    registration_id=registration.id,
-                    status=registration.status,
-                )
-                if event_type == constants.STRIPE_EVENT_INTENT_CANCELED:
-                    registration.payment_status = constants.PAYMENT_CANCELED
-                    registration.payment_intent_id = None
-                    registration.payment_idempotency_key = None
-                    registration.save()
-                return
-
-            registration.payment_amount = serializer.data["amount"]
-            if event_type == constants.STRIPE_EVENT_INTENT_SUCCESS:
-                registration.payment_status = constants.PAYMENT_SUCCESS
-                registration.save()
-                notify_user_payment(
-                    constants.SOCKET_PAYMENT_SUCCESS,
-                    registration,
-                    success_message="Betaling godkjent",
-                )
-            elif event_type == constants.STRIPE_EVENT_INTENT_PAYMENT_FAILED:
-                registration.payment_status = constants.PAYMENT_FAILURE
-                registration.save()
-                notify_user_payment(
-                    constants.SOCKET_PAYMENT_FAILURE,
-                    registration,
-                    error_message="Betaling feilet",
-                )
-            elif event_type == constants.STRIPE_EVENT_INTENT_PAYMENT_CANCELED:
-                registration.payment_status = constants.PAYMENT_CANCELED
-                registration.payment_intent_id = None
-                registration.payment_idempotency_key = None
-                registration.save()
+        registration.save()
 
     elif event_type in [constants.STRIPE_EVENT_CHARGE_REFUNDED]:
         serializer = StripeChargeSerializer(data=event.data["object"])
         serializer.is_valid(raise_exception=True)
 
-        incoming_payment_intent_id = serializer.data["payment_intent"]
         metadata = serializer.data["metadata"]
-        with transaction.atomic():
-            registration = Registration.objects.select_for_update().filter(
-                event_id=metadata["EVENT_ID"], user__id=metadata["USER_ID"]
-            ).first()
-            if not registration:
-                log.error("stripe_webhook_error", event_id=event_id, metadata=metadata)
-                raise WebhookDidNotFindRegistration(event_id, metadata)
+        registration = Registration.objects.filter(
+            event_id=metadata["EVENT_ID"], user__id=metadata["USER_ID"]
+        ).first()
+        if not registration:
+            log.error("stripe_webhook_error", event_id=event_id, metadata=metadata)
+            raise WebhookDidNotFindRegistration(event_id, metadata)
 
-            if registration.payment_intent_id != incoming_payment_intent_id:
-                log.warn(
-                    "stripe_webhook_refund_intent_mismatch",
-                    event_id=event_id,
-                    registration_id=registration.id,
-                    incoming_intent_id=incoming_payment_intent_id,
-                    current_intent_id=registration.payment_intent_id,
-                )
-                return
-
-            if registration.status != constants.SUCCESS_REGISTER:
-                log.warn(
-                    "stripe_webhook_refund_skipped_invalid_status",
-                    event_id=event_id,
-                    registration_id=registration.id,
-                    status=registration.status,
-                )
-                return
-
-            registration.payment_status = constants.PAYMENT_SUCCESS
-            registration.payment_amount_refunded = serializer.data["amount_refunded"]
-            registration.save()
+        registration.payment_status = constants.PAYMENT_SUCCESS
+        registration.payment_amount_refunded = serializer.data["amount_refunded"]
+        registration.save()
 
     log.info("stripe_webhook_received", event_id=event_id)
 

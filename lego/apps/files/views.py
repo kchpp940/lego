@@ -10,6 +10,7 @@ from rest_framework.exceptions import PermissionDenied
 from rest_framework.response import Response
 
 from lego.apps.events.models import Event
+from lego.apps.files.constants import IMAGE
 from lego.apps.files.exceptions import UnknownFileType
 from lego.apps.permissions.constants import EDIT
 
@@ -58,7 +59,7 @@ class FileViewSet(viewsets.GenericViewSet):
         if request.user.has_perm(EDIT, Event) is False:
             raise PermissionDenied()
         file = self.get_object()
-        serializer = FileSaveForUseSerializer(file, data=request.data)
+        serializer = FileSaveForUseSerializer(file, data=request.data, allowed_types=[IMAGE])
         if serializer.is_valid(raise_exception=True):
             serializer.save()
             return Response(data=serializer.data, status=status.HTTP_200_OK)
@@ -77,5 +78,8 @@ class FileViewSet(viewsets.GenericViewSet):
         client with necessary data to change a file on a instance.
         """
         instance = self.get_object()
+        token = request.query_params.get("token")
+        if not token or token != instance.token:
+            raise exceptions.PermissionDenied()
         instance.upload_done()
         return Response({})
