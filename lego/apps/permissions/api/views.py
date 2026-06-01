@@ -58,6 +58,7 @@ class AllowedPermissionsMixin:
     """
     Append a `permission` value on list and retrieve methods. This makes it possible for a
     frontend to decide which actions a user can perform.
+    OAuth2 token scope restrictions are enforced by OAuthTokenScopePermission in DEFAULT_PERMISSION_CLASSES.
     """
 
     def __init__(self, *args, **kwargs):

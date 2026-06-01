@@ -12,6 +12,7 @@ from push_notifications.api.rest_framework import (
 )
 
 from lego.apps.notifications import constants
+from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.permissions.api.views import AllowedPermissionsMixin
 
 from .models import Announcement, NotificationSetting
@@ -33,7 +34,10 @@ class NotificationSettingsViewSet(ListModelMixin, viewsets.GenericViewSet):
     List all existing settings.
     """
 
-    permission_classes = (permissions.IsAuthenticated,)
+    permission_classes = (
+        OAuthTokenScopePermission,
+        permissions.IsAuthenticated,
+    )
     pagination_class = None
 
     def get_queryset(self):
@@ -98,7 +102,7 @@ class GCMDeviceViewSet(GCMDeviceAuthorizedViewSet):
 
 
 class ExpoDeviceViewSet(viewsets.ViewSet):
-    permission_classes = [IsAuthenticated]
+    permission_classes = [OAuthTokenScopePermission, IsAuthenticated]
 
     def create(self, request):
         serializer = ExpoDeviceSerializer(data=request.data)

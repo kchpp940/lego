@@ -3,6 +3,7 @@ from rest_framework import mixins, permissions, viewsets
 from oauth2_provider.models import AccessToken
 from oauth2_provider.views import AuthorizationView
 
+from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.permissions.api.views import AllowedPermissionsMixin
 
 from .models import APIApplication
@@ -40,7 +41,7 @@ class AccessTokenViewSet(
     """
 
     serializer_class = AccessTokenSerializer
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [OAuthTokenScopePermission, permissions.IsAuthenticated]
     ordering = "id"
 
     def get_queryset(self):

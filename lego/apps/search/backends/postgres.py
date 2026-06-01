@@ -40,14 +40,11 @@ class PostgresBackend(SearchBackend):
 
         return results
 
-    def search(self, query, content_types=None, filters=None, from_=0, size=50):
-        results = self._search(query, content_types)
-        return list(results), len(results)
+    def search(self, query, content_types=None, filters=None):
+        return self._search(query, content_types)
 
-    def autocomplete(self, query, content_types=None, from_=0, size=50):
-        results = self._search(query, content_types, autocomplete=True)
-        results = list(results)
-        return results, len(results)
+    def autocomplete(self, query, content_types=None):
+        return self._search(query, content_types, autocomplete=True)
 
     def serialize_object(self, object, search_type):
         from lego.utils.content_types import instance_to_content_type_string

@@ -11,6 +11,7 @@ from rest_framework.response import Response
 
 from lego.apps.events.models import Event
 from lego.apps.files.exceptions import UnknownFileType
+from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.permissions.constants import EDIT
 
 from .models import File
@@ -20,7 +21,7 @@ from .validators import KEY_REGEX_RAW
 
 
 class FileViewSet(viewsets.GenericViewSet):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [OAuthTokenScopePermission, permissions.IsAuthenticated]
     renderer_classes = [renderers.JSONRenderer]
     queryset = File.objects.all()
     serializer_class = FileUploadSerializer
@@ -52,7 +53,7 @@ class FileViewSet(viewsets.GenericViewSet):
     @decorators.action(
         detail=True,
         methods=["PATCH"],
-        permission_classes=[permissions.IsAuthenticated],
+        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
     )
     def imagegallery(self, request, *args, **kwargs):
         if request.user.has_perm(EDIT, Event) is False:

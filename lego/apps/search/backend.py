@@ -63,17 +63,15 @@ class SearchBackend:
         """
         raise NotImplementedError("Please implement the clear function.")
 
-    def search(self, query, content_types=None, filters=None, from_=0, size=50):
+    def search(self, query, content_types=None, filters=None):
         """
         Search on a string 'query', use content_type or/and filters to filter the search.
-        Returns a tuple of (list of hits, total hits count).
         """
         raise NotImplementedError("Please implement the search function.")
 
-    def autocomplete(self, query, content_types=None, from_=0, size=50):
+    def autocomplete(self, query, content_types=None):
         """
         Autocomplete on a string 'query', use content_type or/and filters to filter the search.
-        Returns a tuple of (list of hits, total hits count).
         """
         raise NotImplementedError("Please implement the autocomplete function.")
 

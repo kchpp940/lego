@@ -1,11 +1,12 @@
 from rest_framework import permissions, status, viewsets
 from rest_framework.response import Response
 
+from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.users.serializers.user_delete import UserDeleteSerializer
 
 
 class UserDeleteViewSet(viewsets.ViewSet):
-    permission_classes = [permissions.IsAuthenticated]
+    permission_classes = [OAuthTokenScopePermission, permissions.IsAuthenticated]
 
     def create(self, request, *args, **kwargs):
         serializer = UserDeleteSerializer(

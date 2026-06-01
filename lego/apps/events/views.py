@@ -29,6 +29,7 @@ from lego.apps.events.exceptions import (
 from lego.apps.events.filters import EventsFilterSet
 from lego.apps.events.models import Event, Pool, Registration
 from lego.apps.events.permissions import EventTypePermission
+from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.events.serializers.events import (
     EventAdministrateAllergiesSerializer,
     EventAdministrateSerializer,
@@ -80,7 +81,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     ordering_fields = ("start_time", "end_time", "title")
     ordering = "start_time"
 
-    permission_classes = [EventTypePermission]
+    permission_classes = [OAuthTokenScopePermission, EventTypePermission]
 
     def get_object(self):
         queryset = self.get_queryset()
@@ -292,7 +293,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @decorators.action(
         detail=False,
         serializer_class=EventReadSerializer,
-        permission_classes=[permissions.IsAuthenticated],
+        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
     )
     def previous(self, request):
         queryset = self.get_queryset().filter(
@@ -306,7 +307,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @decorators.action(
         detail=False,
         serializer_class=EventReadSerializer,
-        permission_classes=[permissions.IsAuthenticated],
+        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
     )
     def upcoming(self, request):
         queryset = self.get_queryset().filter(
@@ -320,7 +321,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @decorators.action(
         detail=False,
         serializer_class=ImageGallerySerializer,
-        permission_classes=[permissions.IsAuthenticated],
+        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
     )
     def cover_image_gallery(self, request):
         if request.user.has_perm(EDIT, Event) is False:

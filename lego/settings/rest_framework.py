@@ -9,7 +9,8 @@ REST_FRAMEWORK = {
         "djangorestframework_camel_case.parser.CamelCaseJSONParser"
     ],
     "DEFAULT_PERMISSION_CLASSES": [
-        "lego.apps.permissions.api.permissions.LegoPermissions"
+        "lego.apps.oauth.permissions.OAuthTokenScopePermission",
+        "lego.apps.permissions.api.permissions.LegoPermissions",
     ],
     "DEFAULT_FILTER_BACKENDS": [
         "django_filters.rest_framework.DjangoFilterBackend",
