@@ -17,14 +17,20 @@ from lego.apps.events.exceptions import (
     APIEventNotPriced,
     APINoSuchPool,
     APINoSuchRegistration,
+    APINotRegistered,
     APIPaymentDenied,
     APIPaymentExists,
     APIRegistrationExists,
+    APIRegistrationPending,
     APIRegistrationsExistsInPool,
+    APIUnregistrationPending,
     NoSuchPool,
     NoSuchRegistration,
+    NotRegistered,
     RegistrationExists,
+    RegistrationPending,
     RegistrationsExistInPool,
+    UnregistrationPending,
 )
 from lego.apps.events.filters import EventsFilterSet
 from lego.apps.events.models import Event, Pool, Registration
@@ -399,27 +405,50 @@ class RegistrationViewSet(
             raise ValidationError({"error": "Bad captcha"})
 
         current_user = request.user
+        feedback = serializer.data.get("feedback", "")
+        old_payment_intent_id = None
 
         with transaction.atomic():
-            registration, is_new = Registration.objects.get_or_create(
+            registration, is_new = Registration.objects.select_for_update().get_or_create(
                 event_id=event_id,
                 user_id=current_user.id,
                 defaults={"updated_by": current_user, "created_by": current_user},
             )
-            feedback = serializer.data.get("feedback", "")
+
             if registration.event.feedback_required and not feedback:
                 raise ValidationError({"error": "Feedback is required"})
-            if not is_new and registration.status in [
-                constants.PENDING_REGISTER,
-                constants.SUCCESS_REGISTER,
-            ]:
-                raise APIRegistrationExists(
-                    {"error": "User has already requested to register for this event"}
-                )
+
+            if not is_new:
+                if registration.status == constants.PENDING_REGISTER:
+                    raise APIRegistrationPending(
+                        {"error": "Registration is already pending for this event"}
+                    )
+                if registration.status == constants.PENDING_UNREGISTER:
+                    raise APIUnregistrationPending(
+                        {"error": "Unregistration is pending, please wait"}
+                    )
+                if registration.status == constants.SUCCESS_REGISTER:
+                    raise APIRegistrationExists(
+                        {"error": "User has already registered for this event"}
+                    )
+                old_payment_intent_id = registration.payment_intent_id
+                registration.clear_payment_fields()
+
             registration.status = constants.PENDING_REGISTER
             registration.feedback = feedback
+            registration.unregistration_date = None
             registration.save(current_user=current_user)
-            transaction.on_commit(lambda: async_register.delay(registration.id))
+
+            def _on_commit():
+                async_register.delay(registration.id)
+                if old_payment_intent_id:
+                    async_cancel_payment.delay(
+                        registration.id,
+                        payment_intent_id=old_payment_intent_id,
+                    )
+
+            transaction.on_commit(_on_commit)
+
         registration.refresh_from_db()
         registration_serializer = RegistrationReadSerializer(
             registration, context={"user": registration.user}
@@ -430,7 +459,26 @@ class RegistrationViewSet(
 
     def destroy(self, request, *args, **kwargs):
         with transaction.atomic():
-            instance = self.get_object()
+            instance = Registration.objects.select_for_update().get(
+                pk=self.kwargs.get("pk")
+            )
+
+            if instance.status == constants.PENDING_REGISTER:
+                raise APIRegistrationPending(
+                    {"error": "Registration is pending, please wait"}
+                )
+            if instance.status == constants.PENDING_UNREGISTER:
+                raise APIUnregistrationPending(
+                    {"error": "Unregistration is already pending for this event"}
+                )
+            if instance.status in [
+                constants.SUCCESS_UNREGISTER,
+                constants.FAILURE_REGISTER,
+            ]:
+                raise APINotRegistered(
+                    {"error": "User is not registered for this event"}
+                )
+
             instance.status = constants.PENDING_UNREGISTER
             instance.save()
             transaction.on_commit(lambda: async_unregister.delay(instance.id))
@@ -488,14 +536,21 @@ class RegistrationViewSet(
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
         try:
+            existing_reg = event.registrations.filter(
+                user=serializer.validated_data["user"]
+            ).first()
+            payment_intent_id = (
+                existing_reg.payment_intent_id if existing_reg else None
+            )
+            payment_status = existing_reg.payment_status if existing_reg else None
             registration = event.admin_unregister(
                 admin_user=admin_user, **serializer.validated_data
             )
             if (
-                registration.payment_intent_id
-                and registration.payment_status != constants.PAYMENT_SUCCESS
+                payment_intent_id
+                and payment_status != constants.PAYMENT_SUCCESS
             ):
-                async_cancel_payment.delay(registration.id)
+                async_cancel_payment.delay(registration.id, payment_intent_id=payment_intent_id)
             notify_event_registration(
                 constants.SOCKET_UNREGISTRATION_SUCCESS, registration
             )

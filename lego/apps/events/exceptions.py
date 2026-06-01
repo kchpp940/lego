@@ -41,6 +41,21 @@ class APIRegistrationsExistsInPool(APIException):
     default_detail = "Registrations exists within this pool."
 
 
+class APIRegistrationPending(APIException):
+    status_code = 409
+    default_detail = "A registration is already pending for this event."
+
+
+class APIUnregistrationPending(APIException):
+    status_code = 409
+    default_detail = "An unregistration is already pending for this event."
+
+
+class APINotRegistered(APIException):
+    status_code = 400
+    default_detail = "User is not registered for this event."
+
+
 class NoSuchPool(ValueError):
     pass
 
@@ -74,6 +89,18 @@ class RegistrationsExistInPool(ValueError):
 
 
 class EventNotReady(ValueError):
+    pass
+
+
+class RegistrationPending(ValueError):
+    pass
+
+
+class UnregistrationPending(ValueError):
+    pass
+
+
+class NotRegistered(ValueError):
     pass
 
 
