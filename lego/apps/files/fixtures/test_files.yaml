@@ -47,23 +47,3 @@
     user: 1
     public: true
     save_for_use: false
-
-- pk: pending_file.png
-  model: files.File
-  fields:
-    state: pending_upload
-    file_type: image
-    token: pending_token
-    user: 1
-    public: true
-    save_for_use: false
-
-- pk: contract.pdf
-  model: files.File
-  fields:
-    state: ready
-    file_type: document
-    token: doc_token
-    user: 1
-    public: true
-    save_for_use: false

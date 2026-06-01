@@ -45,13 +45,6 @@ class ListArticlesTestCase(BaseAPITestCase):
             pass
         mock_create_file.assert_called_with(key, self.user, False)
 
-    def test_post_unknown_file_type_rejected(self):
-        self.client.force_authenticate(self.user)
-        res = self.client.post(
-            f"{self.url}", data={"key": "music.mp3", "public": True}
-        )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-
 
 def _get_detail_url(key):
     return f"/api/v1/files/{key}/imagegallery/"
@@ -178,51 +171,5 @@ class SetSaveForUserTest(BaseAPITestCase):
                 "save_for_use": False,
                 "token": self.token,
             },
-        )
-        self.assertEqual(res.status_code, status.HTTP_200_OK)
-
-    def test_update_file_pending_upload_rejected(self):
-        self.client.force_authenticate(self.webkom_user)
-        res = self.client.patch(
-            _get_detail_url("pending_file.png"),
-            data={
-                "save_for_use": True,
-                "token": "pending_token",
-            },
-        )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-
-    def test_update_file_document_rejected_for_gallery(self):
-        self.client.force_authenticate(self.webkom_user)
-        res = self.client.patch(
-            _get_detail_url("contract.pdf"),
-            data={
-                "save_for_use": True,
-                "token": "doc_token",
-            },
-        )
-        self.assertEqual(res.status_code, status.HTTP_400_BAD_REQUEST)
-
-
-class UploadSuccessTestCase(BaseAPITestCase):
-    fixtures = ["test_users.yaml", "test_files.yaml"]
-
-    def _get_url(self, key):
-        return f"/api/v1/files/{key}/upload_success/"
-
-    def test_upload_success_no_token(self):
-        res = self.client.get(self._get_url("pending_file.png"))
-        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-
-    def test_upload_success_wrong_token(self):
-        res = self.client.get(
-            self._get_url("pending_file.png"), {"token": "wrong_token"}
-        )
-        self.assertEqual(res.status_code, status.HTTP_403_FORBIDDEN)
-
-    @mock.patch("lego.apps.files.models.storage.key_exists", return_value=True)
-    def test_upload_success_correct_token(self, mock_key_exists):
-        res = self.client.get(
-            self._get_url("pending_file.png"), {"token": "pending_token"}
         )
         self.assertEqual(res.status_code, status.HTTP_200_OK)

@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from lego.apps.feeds.serializers.sockets import FeedActivitySocketSerializer
+from lego.apps.feeds.serializers.sockets import (
+    FeedActivitySocketSerializer,
+    NotificationCountsSocketSerializer,
+)
 from lego.apps.websockets.groups import group_for_user
 from lego.apps.websockets.notifiers import notify_group
 
@@ -23,3 +26,9 @@ def notify_new_notification(aggregated_activity: NotificationFeed):
     data = serializer.data
     data["payload"] = FeedViewSet.attach_metadata([data["payload"]])[0]
     notify_group(group, data)
+
+
+def notify_notification_counts(feed_id: str, notification_data: dict):
+    group = group_for_user(feed_id)
+    serializer = NotificationCountsSocketSerializer(notification_data)
+    notify_group(group, serializer.data)
