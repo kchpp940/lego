@@ -26,7 +26,6 @@ class AggregatedFeedSerializer(serializers.Serializer):
 class MarkSerializer(serializers.Serializer):
     seen = serializers.BooleanField(default=False)
     read = serializers.BooleanField(default=False)
-    activity_id = serializers.CharField()
 
 
 class AggregatedMarkedFeedSerializer(AggregatedFeedSerializer):

@@ -41,13 +41,11 @@ class MarkerModelMixin:
     @property
     def is_seen(self):
         storage = RedisListStorage(self.feed_id)
-        unseen = set(storage.get("unseen"))
-        activity_ids = {str(a.activity_id) for a in self.activities}
-        return not activity_ids.intersection(unseen)
+        unseen = storage.get("unseen")
+        return self.id not in unseen
 
     @property
     def is_read(self):
         storage = RedisListStorage(self.feed_id)
-        unread = set(storage.get("unread"))
-        activity_ids = {str(a.activity_id) for a in self.activities}
-        return not activity_ids.intersection(unread)
+        unread = storage.get("unread")
+        return self.id not in unread

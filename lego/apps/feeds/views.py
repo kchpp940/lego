@@ -12,7 +12,6 @@ from .serializers.feeds import (
     AggregatedMarkedFeedSerializer,
     MarkSerializer,
 )
-from .websockets import notify_notification_counts
 
 
 class FeedViewSet(viewsets.GenericViewSet):
@@ -87,6 +86,9 @@ class FeedMarkerViewSet(viewsets.GenericViewSet):
 
     @decorators.action(detail=False, serializer_class=MarkSerializer, methods=["POST"])
     def mark_all(self, request):
+        """
+        This function marks all activities in a NotificationFeed as seen or/and red.
+        """
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
@@ -95,33 +97,22 @@ class FeedMarkerViewSet(viewsets.GenericViewSet):
         read = serializer.validated_data["read"]
         feed.mark_all(self.request.user.id, seen, read)
 
-        notification_data = feed.get_notification_data(self.request.user.id)
-        notify_notification_counts(str(self.request.user.id), notification_data)
-        return Response(notification_data, status=status.HTTP_200_OK)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
     @decorators.action(detail=True, serializer_class=MarkSerializer, methods=["POST"])
     def mark(self, request, pk):
+        """
+        Mark a single notification as read or seen.
+        """
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
 
-        aggregated = self.get_object()
+        feed = self.get_queryset().model
         seen = serializer.validated_data["seen"]
         read = serializer.validated_data["read"]
-        activity_id = serializer.validated_data["activity_id"]
+        feed.mark_all(self.request.user.id, str(pk), seen, read)
 
-        feed = type(aggregated)
-        valid_activity_ids = {str(a.activity_id) for a in aggregated.activities}
-        if activity_id not in valid_activity_ids:
-            return Response(
-                {"detail": "Activity not found in this notification group."},
-                status=status.HTTP_404_NOT_FOUND,
-            )
-
-        feed.mark_activity(aggregated.feed_id, activity_id, seen, read)
-
-        notification_data = feed.get_notification_data(aggregated.feed_id)
-        notify_notification_counts(aggregated.feed_id, notification_data)
-        return Response(notification_data, status=status.HTTP_200_OK)
+        return Response(serializer.data, status=status.HTTP_200_OK)
 
     @decorators.action(detail=False, methods=["GET"])
     def notification_data(self, request):

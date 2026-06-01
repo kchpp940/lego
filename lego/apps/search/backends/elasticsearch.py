@@ -139,18 +139,29 @@ class ElasticsearchBackend(SearchBackend):
     def clear(self):
         self._clear()
 
-    def search(self, query, content_types=None, filters=None):
-        """
-        TODO: Implement content type filtering
-        """
-        if not filters:
+    def search(self, query, content_types=None, filters=None, from_=0, size=50):
+        filter_clauses = []
+
+        if content_types:
+            filter_clauses.append({"terms": {"type_": content_types}})
+
+        if filters:
+            filter_clauses.extend(
+                [{"terms": {f"{k}_filter": v}} for k, v in filters.items()]
+            )
+
+        if not filter_clauses:
             search_query = {
+                "from": from_,
+                "size": size,
                 "query": {
                     "multi_match": {"query": query, "operator": "and", "fields": "*"}
                 }
             }
         else:
             search_query = {
+                "from": from_,
+                "size": size,
                 "query": {
                     "bool": {
                         "must": {
@@ -160,9 +171,7 @@ class ElasticsearchBackend(SearchBackend):
                                 "fields": "*",
                             }
                         },
-                        "filter": [
-                            {"terms": {f"{k}_filter": v}} for k, v in filters.items()
-                        ],
+                        "filter": filter_clauses,
                     }
                 }
             }
@@ -182,34 +191,47 @@ class ElasticsearchBackend(SearchBackend):
                 result.update({"id": source["id_"], "content_type": source["type_"]})
                 return result
 
-        return filter(
-            lambda hit: hit is not None, map(parse_result, result["hits"]["hits"])
+        hits = list(
+            filter(
+                lambda hit: hit is not None, map(parse_result, result["hits"]["hits"])
+            )
         )
+        total = result["hits"]["total"]["value"]
+        return hits, total
 
-    def autocomplete(self, query, content_types=None):
-        autocomplete_query = {
-            "suggest": {
-                "autocomplete": {
-                    "prefix": query,
-                    "completion": {
-                        "field": "autocomplete",
-                        "fuzzy": {"fuzziness": 0},
-                        "size": 10,
-                    },
-                }
-            }
-        }
+    def autocomplete(self, query, content_types=None, from_=0, size=50):
+        filter_clauses = []
 
         if content_types:
-            autocomplete_query["suggest"]["autocomplete"]["completion"]["contexts"] = {
-                "content_type": content_types
-            }
+            filter_clauses.append({"terms": {"type_": content_types}})
+
+        autocomplete_query = {
+            "from": from_,
+            "size": size,
+            "query": {
+                "bool": {
+                    "must": {
+                        "match_phrase_prefix": {
+                            "autocomplete.input": {
+                                "query": query,
+                                "analyzer": "standard",
+                                "slop": 0,
+                                "max_expansions": 50,
+                            }
+                        }
+                    },
+                    "filter": filter_clauses,
+                }
+            },
+            "sort": [{"_score": {"order": "desc"}}],
+        }
 
         result = self._search(autocomplete_query)
+        query_lower = query.lower()
 
         def parse_result(hit):
             source = hit["_source"]
-            search_index = self.get_search_index(hit["_source"]["type_"])
+            search_index = self.get_search_index(source["type_"])
             if search_index:
                 result_fields = [
                     field
@@ -217,19 +239,36 @@ class ElasticsearchBackend(SearchBackend):
                     if field in source.keys()
                 ]
                 result = {field: source[field] for field in result_fields}
+
+                autocomplete_input = source.get("autocomplete", {}).get("input", [])
+                if isinstance(autocomplete_input, str):
+                    autocomplete_input = [autocomplete_input]
+
+                matched_text = ""
+                for input_str in autocomplete_input:
+                    if input_str and input_str.lower().startswith(query_lower):
+                        matched_text = input_str
+                        break
+                if not matched_text and autocomplete_input:
+                    matched_text = autocomplete_input[0]
+
                 result.update(
                     {
                         "id": source["id_"],
                         "content_type": source["type_"],
-                        "text": hit["text"],
+                        "text": matched_text,
                     }
                 )
                 return result
 
-        return filter(
-            lambda hit: hit is not None,
-            map(parse_result, result["suggest"]["autocomplete"][0]["options"]),
+        hits = list(
+            filter(
+                lambda hit: hit is not None,
+                map(parse_result, result["hits"]["hits"]),
+            )
         )
+        total = result["hits"]["total"]["value"]
+        return hits, total
 
     def serialize(self, objects, **kwargs):
         return objects
