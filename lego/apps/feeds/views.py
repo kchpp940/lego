@@ -4,7 +4,6 @@ from rest_framework import decorators, permissions, status, viewsets
 from rest_framework.response import Response
 
 from lego.apps.feeds.attr_cache import AttrCache
-from lego.apps.oauth.permissions import OAuthTokenScopePermission
 
 from .feed_manager import feed_manager
 from .models import NotificationFeed, PersonalFeed, UserFeed
@@ -127,7 +126,7 @@ class UserFeedViewSet(FeedViewSet):
     uses a url param to decide which feed to retrieve.
     """
 
-    permission_classes = [OAuthTokenScopePermission, permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         if self.request is None:
@@ -142,7 +141,7 @@ class PersonalFeedViewSet(FeedViewSet):
     Personal user timeline, based on request.user
     """
 
-    permission_classes = [OAuthTokenScopePermission, permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         if self.request is None:
@@ -156,7 +155,7 @@ class NotificationsViewSet(FeedMarkerViewSet, FeedViewSet):
     Notifications feed based on request.user
     """
 
-    permission_classes = [OAuthTokenScopePermission, permissions.IsAuthenticated]
+    permission_classes = [permissions.IsAuthenticated]
 
     def get_queryset(self):
         if self.request is None:

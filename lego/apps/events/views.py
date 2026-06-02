@@ -29,7 +29,6 @@ from lego.apps.events.exceptions import (
 from lego.apps.events.filters import EventsFilterSet
 from lego.apps.events.models import Event, Pool, Registration
 from lego.apps.events.permissions import EventTypePermission
-from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.events.serializers.events import (
     EventAdministrateAllergiesSerializer,
     EventAdministrateSerializer,
@@ -81,7 +80,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     ordering_fields = ("start_time", "end_time", "title")
     ordering = "start_time"
 
-    permission_classes = [OAuthTokenScopePermission, EventTypePermission]
+    permission_classes = [EventTypePermission]
 
     def get_object(self):
         queryset = self.get_queryset()
@@ -293,7 +292,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @decorators.action(
         detail=False,
         serializer_class=EventReadSerializer,
-        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
+        permission_classes=[permissions.IsAuthenticated],
     )
     def previous(self, request):
         queryset = self.get_queryset().filter(
@@ -307,7 +306,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @decorators.action(
         detail=False,
         serializer_class=EventReadSerializer,
-        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
+        permission_classes=[permissions.IsAuthenticated],
     )
     def upcoming(self, request):
         queryset = self.get_queryset().filter(
@@ -321,7 +320,7 @@ class EventViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @decorators.action(
         detail=False,
         serializer_class=ImageGallerySerializer,
-        permission_classes=[OAuthTokenScopePermission, permissions.IsAuthenticated],
+        permission_classes=[permissions.IsAuthenticated],
     )
     def cover_image_gallery(self, request):
         if request.user.has_perm(EDIT, Event) is False:
@@ -383,7 +382,11 @@ class RegistrationViewSet(
 
     def get_queryset(self):
         event_id = self.kwargs.get("event_pk", None)
-        return Registration.objects.filter(event=event_id).prefetch_related("user")
+        return Registration.objects.filter(event=event_id).prefetch_related(
+            "user",
+            "timeline_events",
+            "timeline_events__created_by",
+        )
 
     def create(self, request, *args, **kwargs):
         serializer = self.get_serializer(data=request.data)
@@ -407,6 +410,7 @@ class RegistrationViewSet(
                 user_id=current_user.id,
                 defaults={"updated_by": current_user, "created_by": current_user},
             )
+            old_status = registration.status
             feedback = serializer.data.get("feedback", "")
             if registration.event.feedback_required and not feedback:
                 raise ValidationError({"error": "Feedback is required"})
@@ -420,6 +424,14 @@ class RegistrationViewSet(
             registration.status = constants.PENDING_REGISTER
             registration.feedback = feedback
             registration.save(current_user=current_user)
+            registration.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.REGISTRATION_PENDING,
+                source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
+                description="用户发起注册请求",
+                old_value=old_status,
+                new_value=constants.PENDING_REGISTER,
+                actor=current_user,
+            )
             transaction.on_commit(lambda: async_register.delay(registration.id))
         registration.refresh_from_db()
         registration_serializer = RegistrationReadSerializer(
@@ -432,8 +444,17 @@ class RegistrationViewSet(
     def destroy(self, request, *args, **kwargs):
         with transaction.atomic():
             instance = self.get_object()
+            old_status = instance.status
             instance.status = constants.PENDING_UNREGISTER
             instance.save()
+            instance.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.UNREGISTRATION_PENDING,
+                source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
+                description="用户发起取消注册请求",
+                old_value=old_status,
+                new_value=constants.PENDING_UNREGISTER,
+                actor=request.user,
+            )
             transaction.on_commit(lambda: async_unregister.delay(instance.id))
         serializer = RegistrationReadSerializer(instance)
         return Response(data=serializer.data, status=status.HTTP_202_ACCEPTED)
@@ -442,12 +463,31 @@ class RegistrationViewSet(
         registration = self.get_object()
         serializer = self.get_serializer(data=request.data)
         serializer.is_valid(raise_exception=True)
+        old_payment_status = registration.payment_status
+        new_payment_status = serializer.validated_data.get("payment_status")
         if (
             registration.payment_intent_id
-            and serializer.validated_data.get("payment_status", None)
+            and new_payment_status
             == constants.PAYMENT_MANUAL
         ):
             async_cancel_payment.delay(registration.id)
+            registration.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.ADMIN_UPDATE_PAYMENT,
+                source=constants.TIMELINE_SOURCE.ADMIN_ACTION,
+                description="管理员设置手动支付状态，取消原有支付",
+                old_value=old_payment_status,
+                new_value=constants.PAYMENT_MANUAL,
+                actor=request.user,
+            )
+        elif new_payment_status and new_payment_status != old_payment_status:
+            registration.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.ADMIN_UPDATE_PAYMENT,
+                source=constants.TIMELINE_SOURCE.ADMIN_ACTION,
+                description="管理员更新支付状态",
+                old_value=old_payment_status,
+                new_value=new_payment_status,
+                actor=request.user,
+            )
 
         return super().update(request, *args, **kwargs)
 

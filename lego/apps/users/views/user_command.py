@@ -3,11 +3,9 @@ from rest_framework.decorators import action
 from rest_framework.permissions import IsAuthenticated
 from rest_framework.response import Response
 
-from lego.apps.oauth.permissions import OAuthTokenScopePermission
-
 
 class UserCommandViewSet(viewsets.ViewSet):
-    permission_classes = [OAuthTokenScopePermission, IsAuthenticated]
+    permission_classes = [IsAuthenticated]
 
     @action(detail=False, methods=["post"])
     def use(self, request):

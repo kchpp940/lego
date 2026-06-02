@@ -47,8 +47,16 @@ class AsyncRegister(AbakusTask):
                     id=self.registration.id
                 )
                 if registration.status != constants.SUCCESS_REGISTER:
+                    old_status = registration.status
                     registration.status = constants.FAILURE_REGISTER
                     registration.save()
+                    registration.record_timeline_event(
+                        reason=constants.REGISTRATION_LOG_REASON.REGISTRATION_FAILED,
+                        source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
+                        description="注册失败",
+                        old_value=old_status,
+                        new_value=constants.FAILURE_REGISTER,
+                    )
             notify_user_registration(
                 constants.SOCKET_REGISTRATION_FAILURE,
                 self.registration,
@@ -145,8 +153,16 @@ def async_unregister(self, registration_id, logger_context=None):
             exception=e,
             registration_id=registration.id,
         )
+        old_status = registration.status
         registration.status = constants.FAILURE_UNREGISTER
         registration.save()
+        registration.record_timeline_event(
+            reason=constants.REGISTRATION_LOG_REASON.UNREGISTRATION_FAILED,
+            source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
+            description="取消注册失败: 活动已开始",
+            old_value=old_status,
+            new_value=constants.FAILURE_UNREGISTER,
+        )
         notify_user_registration(
             constants.SOCKET_UNREGISTRATION_FAILURE,
             registration,
@@ -154,8 +170,16 @@ def async_unregister(self, registration_id, logger_context=None):
         )
     except IntegrityError as e:
         log.error("unregistration_error", exception=e, registration_id=registration.id)
+        old_status = registration.status
         registration.status = constants.FAILURE_UNREGISTER
         registration.save()
+        registration.record_timeline_event(
+            reason=constants.REGISTRATION_LOG_REASON.UNREGISTRATION_FAILED,
+            source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
+            description="取消注册失败",
+            old_value=old_status,
+            new_value=constants.FAILURE_UNREGISTER,
+        )
         notify_user_registration(
             constants.SOCKET_UNREGISTRATION_FAILURE,
             registration,
@@ -212,6 +236,13 @@ def async_retrieve_payment(self, registration_id, logger_context=None):
         self.registration.payment_status = constants.PAYMENT_SUCCESS
         self.registration.payment_amount = payment_intent["amount"]
         self.registration.save()
+        self.registration.record_timeline_event(
+            reason=constants.REGISTRATION_LOG_REASON.PAYMENT_SUCCEEDED,
+            source=constants.TIMELINE_SOURCE.PAYMENT_QUERY,
+            description=f"查询支付状态发现已成功，金额: {payment_intent['amount']/100} NOK",
+            old_value=constants.PAYMENT_PENDING,
+            new_value=constants.PAYMENT_SUCCESS,
+        )
         notify_user_payment_error(
             constants.SOCKET_PAYMENT_FAILURE,
             self.registration,
@@ -228,6 +259,13 @@ def async_retrieve_payment(self, registration_id, logger_context=None):
         self.registration.payment_intent_id = None
         self.registration.payment_idempotency_key = None
         self.registration.save()
+        self.registration.record_timeline_event(
+            reason=constants.REGISTRATION_LOG_REASON.PAYMENT_CANCELED,
+            source=constants.TIMELINE_SOURCE.PAYMENT_QUERY,
+            description="查询支付状态发现已被取消，重新发起支付",
+            old_value=constants.PAYMENT_PENDING,
+            new_value=constants.PAYMENT_CANCELED,
+        )
         chain(
             async_initiate_payment.s(self.registration.id),
             save_and_notify_payment.s(self.registration.id),
@@ -337,10 +375,19 @@ def save_and_notify_payment(self, result, registration_id, logger_context=None):
 
     try:
         registration = Registration.objects.get(id=registration_id)
+        old_payment_status = registration.payment_status
         registration.payment_intent_id = result["id"]
         registration.payment_amount = result["amount"]
         registration.payment_intent_status = result["status"]
+        registration.payment_status = constants.PAYMENT_PENDING
         registration.save()
+        registration.record_timeline_event(
+            reason=constants.REGISTRATION_LOG_REASON.PAYMENT_INITIATED,
+            source=constants.TIMELINE_SOURCE.PAYMENT_INITIATE,
+            description=f"支付发起成功，金额: {result['amount']/100} NOK",
+            old_value=old_payment_status,
+            new_value=constants.PAYMENT_PENDING,
+        )
 
     except IntegrityError as e:
         log.error(
@@ -410,10 +457,18 @@ def stripe_webhook_event(self, event_id, event_type, logger_context=None):
             log.error("stripe_webhook_error", event_id=event_id, metadata=metadata)
             raise WebhookDidNotFindRegistration(event_id, metadata)
 
+        old_payment_status = registration.payment_status
         registration.payment_amount = serializer.data["amount"]
         # We update the payment status based on the stripe event type
         if event_type == constants.STRIPE_EVENT_INTENT_SUCCESS:
             registration.payment_status = constants.PAYMENT_SUCCESS
+            registration.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.PAYMENT_SUCCEEDED,
+                source=constants.TIMELINE_SOURCE.PAYMENT_WEBHOOK,
+                description=f"支付成功，金额: {serializer.data['amount']/100} NOK",
+                old_value=old_payment_status,
+                new_value=constants.PAYMENT_SUCCESS,
+            )
             notify_user_payment(
                 constants.SOCKET_PAYMENT_SUCCESS,
                 registration,
@@ -421,6 +476,16 @@ def stripe_webhook_event(self, event_id, event_type, logger_context=None):
             )
         elif event_type == constants.STRIPE_EVENT_INTENT_PAYMENT_FAILED:
             registration.payment_status = constants.PAYMENT_FAILURE
+            error_message = ""
+            if serializer.data.get("last_payment_error"):
+                error_message = serializer.data["last_payment_error"].get("message", "")
+            registration.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.PAYMENT_FAILED,
+                source=constants.TIMELINE_SOURCE.PAYMENT_WEBHOOK,
+                description=f"支付失败: {error_message}",
+                old_value=old_payment_status,
+                new_value=constants.PAYMENT_FAILURE,
+            )
             notify_user_payment(
                 constants.SOCKET_PAYMENT_FAILURE,
                 registration,
@@ -428,6 +493,13 @@ def stripe_webhook_event(self, event_id, event_type, logger_context=None):
             )
         elif event_type == constants.STRIPE_EVENT_INTENT_PAYMENT_CANCELED:
             registration.payment_status = constants.PAYMENT_CANCELED
+            registration.record_timeline_event(
+                reason=constants.REGISTRATION_LOG_REASON.PAYMENT_CANCELED,
+                source=constants.TIMELINE_SOURCE.PAYMENT_WEBHOOK,
+                description="支付被取消",
+                old_value=old_payment_status,
+                new_value=constants.PAYMENT_CANCELED,
+            )
             registration.payment_intent_id = None
             registration.payment_idempotency_key = None
 
@@ -445,8 +517,16 @@ def stripe_webhook_event(self, event_id, event_type, logger_context=None):
             log.error("stripe_webhook_error", event_id=event_id, metadata=metadata)
             raise WebhookDidNotFindRegistration(event_id, metadata)
 
+        old_refunded = registration.payment_amount_refunded
         registration.payment_status = constants.PAYMENT_SUCCESS
         registration.payment_amount_refunded = serializer.data["amount_refunded"]
+        registration.record_timeline_event(
+            reason=constants.REGISTRATION_LOG_REASON.PAYMENT_REFUNDED,
+            source=constants.TIMELINE_SOURCE.PAYMENT_WEBHOOK,
+            description=f"支付退款，退款金额: {serializer.data['amount_refunded']/100} NOK",
+            old_value=str(old_refunded or 0),
+            new_value=str(serializer.data["amount_refunded"]),
+        )
         registration.save()
 
     log.info("stripe_webhook_received", event_id=event_id)

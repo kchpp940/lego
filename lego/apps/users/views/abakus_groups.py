@@ -1,6 +1,5 @@
 from rest_framework import viewsets
 
-from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.permissions.api.views import AllowedPermissionsMixin
 from lego.apps.permissions.constants import EDIT
 from lego.apps.users import constants
@@ -20,7 +19,7 @@ class AbakusGroupViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     ordering = "id"
     filterset_class = AbakusGroupFilterSet
     pagination_class = None
-    permission_classes = [OAuthTokenScopePermission, PreventPermissionElevation]
+    permission_classes = [PreventPermissionElevation]
 
     def get_serializer_class(self):
         if self.action == "list":

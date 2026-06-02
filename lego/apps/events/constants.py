@@ -151,3 +151,46 @@ DAYS_BETWEEN_NOTIFY = 1
 # Event registration and unregistration closes a certain amount of hours before the start time
 REGISTRATION_CLOSE_TIME = 2
 UNREGISTRATION_CLOSE_TIME = 2
+
+
+class REGISTRATION_LOG_TYPE(models.TextChoices):
+    REGISTRATION_STATUS = "registration_status"
+    POOL_CHANGE = "pool_change"
+    PAYMENT_STATUS = "payment_status"
+    ADMIN_OPERATION = "admin_operation"
+    BUMP = "bump"
+
+
+class REGISTRATION_LOG_REASON(models.TextChoices):
+    USER_REGISTER = "user_register"
+    USER_UNREGISTER = "user_unregister"
+    ADMIN_REGISTER = "admin_register"
+    ADMIN_UNREGISTER = "admin_unregister"
+    ADMIN_UPDATE_PAYMENT = "admin_update_payment"
+    BUMP_FROM_WAITLIST = "bump_from_waitlist"
+    MOVED_TO_WAITLIST = "moved_to_waitlist"
+    POOL_REBALANCE = "pool_rebalance"
+    PAYMENT_INITIATED = "payment_initiated"
+    PAYMENT_SUCCEEDED = "payment_succeeded"
+    PAYMENT_FAILED = "payment_failed"
+    PAYMENT_CANCELED = "payment_canceled"
+    PAYMENT_REFUNDED = "payment_refunded"
+    REGISTRATION_PENDING = "registration_pending"
+    REGISTRATION_SUCCEEDED = "registration_succeeded"
+    REGISTRATION_FAILED = "registration_failed"
+    UNREGISTRATION_PENDING = "unregistration_pending"
+    UNREGISTRATION_SUCCEEDED = "unregistration_succeeded"
+    UNREGISTRATION_FAILED = "unregistration_failed"
+    EARLY_BUMP = "early_bump"
+    POOL_CREATION_BUMP = "pool_creation_bump"
+    PRESENCE_CHANGED = "presence_changed"
+
+
+class TIMELINE_SOURCE(models.TextChoices):
+    REGISTRATION_METHOD = "registration_method"
+    POOL_JOB = "pool_job"
+    PAYMENT_INITIATE = "payment_initiate"
+    PAYMENT_QUERY = "payment_query"
+    PAYMENT_WEBHOOK = "payment_webhook"
+    ADMIN_ACTION = "admin_action"
+    UNKNOWN = "unknown"

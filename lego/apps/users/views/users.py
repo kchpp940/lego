@@ -10,7 +10,6 @@ from structlog import get_logger
 from lego.apps.achievements.promotion import check_complete_user_profile
 from lego.apps.jwt.handlers import get_jwt_token
 from lego.apps.permissions.api.views import AllowedPermissionsMixin
-from lego.apps.oauth.permissions import OAuthTokenScopePermission
 from lego.apps.permissions.constants import CREATE, EDIT
 from lego.apps.users import constants
 from lego.apps.users.models import AbakusGroup, User
@@ -77,7 +76,7 @@ class UsersViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
         detail=False,
         methods=["GET"],
         # The oauth lib will give permission if it has scope user
-        permission_classes=[OAuthTokenScopePermission, IsAuthenticated],
+        permission_classes=[IsAuthenticated],
         serializer_class=Oauth2UserDataSerializer,
     )
     def oauth2_userdata(self, request):
@@ -90,7 +89,7 @@ class UsersViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @action(
         detail=False,
         methods=["GET"],
-        permission_classes=[OAuthTokenScopePermission, IsAuthenticated],
+        permission_classes=[IsAuthenticated],
         serializer_class=CurrentUserSerializer,
     )
     def me(self, request):
@@ -154,7 +153,7 @@ class UsersViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @action(
         detail=True,
         methods=["POST"],
-        permission_classes=[OAuthTokenScopePermission, IsAuthenticated],
+        permission_classes=[IsAuthenticated],
         serializer_class=ChangeGradeSerializer,
     )
     def change_grade(self, request, *args, **kwargs):
@@ -184,7 +183,7 @@ class UsersViewSet(AllowedPermissionsMixin, viewsets.ModelViewSet):
     @action(
         detail=True,
         methods=["POST"],
-        permission_classes=[OAuthTokenScopePermission, IsAuthenticated],
+        permission_classes=[IsAuthenticated],
         serializer_class=PhotoConsentSerializer,
     )
     def update_photo_consent(self, request, *args, **kwargs):
