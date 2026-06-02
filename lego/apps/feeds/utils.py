@@ -7,6 +7,8 @@ from lego.apps.feeds.aggregator import FeedAggregator
 from lego.apps.feeds.constants import ADD, REMOVE
 from lego.apps.feeds.models import FeedBase, NotificationFeed, TimelineStorage
 from lego.apps.feeds.websockets import notify_new_notification
+from lego.apps.notifications.models import NotificationSetting
+from lego.apps.notifications.constants import FEED, WEBSOCKET
 
 aggregator = FeedAggregator()
 
@@ -15,11 +17,19 @@ def fanout(operation, activity, recipients, feed):
     """
     Fanout is called in celery task and is responsible for distributing the actions into the
     destination feeds.
+    NOTE: SOCKET_REALTIME_EVENT is sent by feed_manager._notify_websocket_independent
+    for users with WEBSOCKET enabled but FEED disabled.
+    For users with both channels enabled, SOCKET_NEW_NOTIFICATION is sent by add_to_feed.
     """
     activity = Activity.deserialize(activity)
     feed = cast(Type[FeedBase], apps.get_model("feeds", feed))
 
     if operation == ADD:
+        if feed == NotificationFeed and recipients:
+            verb_id = activity.verb.id
+            recipients = NotificationSetting.filter_recipients_by_verb(
+                list(recipients), verb_id, FEED
+            )
         return add_to_feed(activity, feed, recipients)
 
     elif operation == REMOVE:
@@ -31,8 +41,9 @@ def fanout(operation, activity, recipients, feed):
 def add_to_feed(activity: Activity, feed: Type[FeedBase], recipients: List[str]):
     """
     Lookup groupings and add the activity to the feed.
+    NOTE: SOCKET_NEW_NOTIFICATION is sent here for users who have both FEED and WEBSOCKET enabled.
+    SOCKET_REALTIME_EVENT was already sent earlier by feed_manager for FEED-disabled users.
     """
-    # Search the last x elements for a matching group
     recipients = set(map(str, recipients))
     timeline_ids = set()
     group_search_offset = 20
@@ -43,7 +54,6 @@ def add_to_feed(activity: Activity, feed: Type[FeedBase], recipients: List[str])
         group, group_search_offset, recipients
     )
 
-    # Populate existing aggregated activities
     for aggregated_activity in existing_aggregated_activities:
         aggregated_activity.add_activity(activity)
         aggregated_activity.save()
@@ -52,7 +62,6 @@ def add_to_feed(activity: Activity, feed: Type[FeedBase], recipients: List[str])
         recipients.remove(aggregated_activity.feed_id)
         timeline_ids.add(aggregated_activity.id)
 
-    # Create new aggregated activity for users that don't have an item already
     activity_ids = feed.create_activities(activity, recipients, group)
     timeline_ids |= set(activity_ids)
 
@@ -74,7 +83,6 @@ def remove_from_feed(activity, feed, recipients):
     Lookup aggregated activities in the timeline storage, remove activity and remove the aggregated
     ids from the timeline store.
     """
-
     aggregated_ids = TimelineStorage.aggregated_ids(activity.activity_id, feed)
     aggregated_activities = feed.objects.filter(id__in=aggregated_ids)
     for aggregated_activity in aggregated_activities:

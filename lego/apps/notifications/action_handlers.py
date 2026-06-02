@@ -24,13 +24,18 @@ class AnnouncementHandler(Handler):
             extra_context={},
         )
         recipients = announcement.lookup_recipients()
+        recipient_ids = [recipient.pk for recipient in recipients]
+
+        # NOTE: Feed filtering and websocket notifications are now handled by feed_manager:
+        # - Websocket is sent independently to all users with WEBSOCKET enabled
+        # - Feed is only added for users with FEED enabled
         self.manager.add_activity(
             activity,
-            [recipient.pk for recipient in recipients],
+            recipient_ids,
             [NotificationFeed, PersonalFeed],
         )
 
-        # Send notifications
+        # Send notifications (email/push), Notification.notify() already checks settings
         for recipient in recipients:
             notification = AnnouncementNotification(
                 recipient, announcement=announcement

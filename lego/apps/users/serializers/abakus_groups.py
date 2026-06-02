@@ -1,7 +1,6 @@
 from rest_framework import serializers
 
 from lego.apps.files.fields import ImageField
-from lego.apps.files.models import sync_file_reference
 from lego.apps.users import constants
 from lego.apps.users.models import AbakusGroup, Membership
 
@@ -37,23 +36,7 @@ class DetailedAbakusGroupSerializer(serializers.ModelSerializer):
         Membership.objects.create(
             **{"user": user, "abakus_group": group, "role": constants.LEADER}
         )
-        new_logo = validated_data.get("logo")
-        if new_logo:
-            sync_file_reference(
-                group, "logo", "group_logo",
-                old_file=None, new_file=new_logo,
-            )
         return group
-
-    def update(self, instance, validated_data):
-        old_logo = instance.logo
-        result = super().update(instance, validated_data)
-        new_logo = validated_data.get("logo", old_logo)
-        sync_file_reference(
-            instance, "logo", "group_logo",
-            old_file=old_logo, new_file=new_logo,
-        )
-        return result
 
 
 class PublicAbakusGroupSerializer(serializers.ModelSerializer):

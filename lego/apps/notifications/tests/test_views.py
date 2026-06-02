@@ -54,7 +54,7 @@ class NotificationSettingsViewSetTestCase(BaseAPITestCase):
             {
                 "notificationType": "weekly_mail",
                 "enabled": True,
-                "channels": ["email", "push"],
+                "channels": ["email", "push", "feed", "websocket"],
             },
         )
 

@@ -3,6 +3,7 @@ from structlog import get_logger
 from lego.utils.content_types import instance_to_string
 from lego.utils.tasks import send_email, send_push
 
+from .constants import EMAIL, PUSH
 from .models import NotificationSetting
 
 log = get_logger()
@@ -23,6 +24,7 @@ class Notification:
     def notify(self):
         """
         Lookup channels per user and notify on the selected channels.
+        Feed and websocket channels are handled separately by the feeds system.
         """
         if self.name is None:
             raise ValueError("Set a name on the notification class.")
@@ -32,8 +34,11 @@ class Notification:
         channels = NotificationSetting.active_channels(self.user, self.name)
 
         for channel in channels:
+            if channel not in [EMAIL, PUSH]:
+                continue
             generator = generators.get(channel)
-            generator()
+            if generator:
+                generator()
 
     def _delay_mail(self, *args, **kwargs):
         """

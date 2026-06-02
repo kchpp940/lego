@@ -4,6 +4,11 @@
     user: 2
     notification_type: weekly_mail
     enabled: false
+    channels:
+      - email
+      - push
+      - feed
+      - websocket
 
 - model: notifications.NotificationSetting
   pk: 2
