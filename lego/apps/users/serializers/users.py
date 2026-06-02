@@ -6,6 +6,7 @@ from lego.apps.achievements.serializers import AchievementSerializer
 from lego.apps.achievements.utils.calculation_utils import MAX_POSSIBLE_SCORE
 from lego.apps.email.serializers import PublicEmailListSerializer
 from lego.apps.files.fields import ImageField
+from lego.apps.files.models import sync_file_reference
 from lego.apps.ical.models import ICalToken
 from lego.apps.users import constants
 from lego.apps.users.models import AbakusGroup, Penalty, PhotoConsent, User
@@ -245,6 +246,16 @@ class CurrentUserSerializer(serializers.ModelSerializer):
 
     def get_command_suggestions(self, obj):
         return obj.get_command_suggestions()
+
+    def update(self, instance, validated_data):
+        old_picture = instance.picture
+        result = super().update(instance, validated_data)
+        new_picture = instance.picture
+        sync_file_reference(
+            instance, "picture", "user_picture",
+            old_file=old_picture, new_file=new_picture,
+        )
+        return result
 
     class Meta:
         model = User

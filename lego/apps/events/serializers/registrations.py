@@ -12,7 +12,7 @@ from lego.apps.events.fields import (
     PresenceField,
     SetPaymentStatusField,
 )
-from lego.apps.events.models import Pool, Registration, RegistrationStatusLog
+from lego.apps.events.models import Pool, Registration
 from lego.apps.users.models import User as user_model
 from lego.apps.users.serializers.users import (
     AdministrateUserAllergiesSerializer,
@@ -129,29 +129,9 @@ class RegistrationPaymentReadSerializer(RegistrationReadSerializer):
         fields = RegistrationReadSerializer.Meta.fields + ("payment_status",)  # type: ignore
 
 
-class RegistrationTimelineEventSerializer(BasisModelSerializer):
-    actor = PublicUserWithAbakusGroupsSerializer(read_only=True, source="created_by")
-
-    class Meta:
-        model = RegistrationStatusLog
-        fields = (
-            "id",
-            "log_type",
-            "reason",
-            "source",
-            "description",
-            "old_value",
-            "new_value",
-            "actor",
-            "created_at",
-        )
-        read_only = True
-
-
 class RegistrationReadDetailedSerializer(BasisModelSerializer):
     user = AdministrateUserSerializer()
     photo_consents = PhotoConsentField()
-    timeline_events = serializers.SerializerMethodField()
 
     class Meta:
         model = Registration
@@ -174,13 +154,8 @@ class RegistrationReadDetailedSerializer(BasisModelSerializer):
             "payment_amount_refunded",
             "LEGACY_photo_consent",
             "photo_consents",
-            "timeline_events",
         )
         read_only = True
-
-    def get_timeline_events(self, obj):
-        qs = obj.timeline_events.all().order_by("created_at")
-        return RegistrationTimelineEventSerializer(qs, many=True).data
 
 
 class RegistrationReadDetailedExportSerializer(RegistrationReadDetailedSerializer):

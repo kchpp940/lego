@@ -5,6 +5,7 @@ from lego.apps.comments.serializers.comments import CommentSerializer
 from lego.apps.events.fields import PublicEventField
 from lego.apps.events.models import Event
 from lego.apps.files.fields import FileField, ImageField
+from lego.apps.files.models import sync_file_reference
 from lego.apps.gallery.fields import GalleryCoverField
 from lego.apps.users.fields import PublicUserField
 from lego.apps.users.models import User
@@ -82,6 +83,26 @@ class GalleryPictureSerializer(serializers.ModelSerializer):
     def validate(self, attrs):
         gallery = Gallery.objects.get(pk=self.context["view"].kwargs["gallery_pk"])
         return {"gallery": gallery, **attrs}
+
+    def create(self, validated_data):
+        instance = super().create(validated_data)
+        new_file = validated_data.get("file")
+        if new_file:
+            sync_file_reference(
+                instance, "file", "gallery_picture",
+                old_file=None, new_file=new_file,
+            )
+        return instance
+
+    def update(self, instance, validated_data):
+        old_file = instance.file
+        result = super().update(instance, validated_data)
+        new_file = validated_data.get("file", old_file)
+        sync_file_reference(
+            instance, "file", "gallery_picture",
+            old_file=old_file, new_file=new_file,
+        )
+        return result
 
 
 class GallerySerializer(BasisModelSerializer):

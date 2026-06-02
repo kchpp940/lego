@@ -5,6 +5,7 @@ from lego.apps.articles.models import Article
 from lego.apps.comments.serializers.comments import CommentSerializer
 from lego.apps.content.fields import ContentSerializerField
 from lego.apps.files.fields import ImageField
+from lego.apps.files.models import sync_content_image_references, sync_file_reference
 from lego.apps.tags.serializers import TagSerializerMixin
 from lego.apps.users.fields import PublicUserField
 from lego.apps.users.models import User
@@ -56,6 +57,27 @@ class DetailedArticleSerializer(TagSerializerMixin, BasisModelSerializer):
 class DetailedArticleAdminSerializer(
     ObjectPermissionsSerializerMixin, DetailedArticleSerializer
 ):
+    def create(self, validated_data):
+        instance = super().create(validated_data)
+        new_cover = validated_data.get("cover")
+        if new_cover:
+            sync_file_reference(instance, "cover", "article_cover", old_file=None, new_file=new_cover)
+        text = validated_data.get("text", "")
+        if text:
+            sync_content_image_references(instance, text, "article_attachment")
+        return instance
+
+    def update(self, instance, validated_data):
+        old_cover = instance.cover
+        old_text = instance.text
+        result = super().update(instance, validated_data)
+        new_cover = validated_data.get("cover", old_cover)
+        sync_file_reference(instance, "cover", "article_cover", old_file=old_cover, new_file=new_cover)
+        text = validated_data.get("text")
+        if text is not None:
+            sync_content_image_references(instance, text, "article_attachment", old_content_html=old_text)
+        return result
+
     class Meta:
         model = Article
         fields = (

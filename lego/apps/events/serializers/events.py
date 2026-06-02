@@ -32,6 +32,7 @@ from lego.apps.events.serializers.registrations import (
     RegistrationReadSerializer,
 )
 from lego.apps.files.fields import File, ImageField
+from lego.apps.files.models import sync_content_image_references, sync_file_reference
 from lego.apps.tags.serializers import TagSerializerMixin
 from lego.apps.users.constants import GROUP_GRADE
 from lego.apps.users.fields import AbakusGroupField, PublicUserField
@@ -451,9 +452,17 @@ class EventCreateAndUpdateSerializer(
                 )
                 pool_serializer.is_valid(raise_exception=True)
                 pool_serializer.save()
+            new_cover = validated_data.get("cover")
+            if new_cover:
+                sync_file_reference(event, "cover", "event_cover", old_file=None, new_file=new_cover)
+            text = validated_data.get("text", "")
+            if text:
+                sync_content_image_references(event, text, "event_attachment")
             return event
 
     def update(self, instance, validated_data):
+        old_cover = instance.cover
+        old_text = instance.text
         pools = validated_data.pop("pools", None)
         event_status_type = validated_data.get(
             "event_status_type", instance.event_status_type
@@ -501,7 +510,13 @@ class EventCreateAndUpdateSerializer(
                         event=instance, id__in=existing_ids
                     ).iterator():
                         pool_obj.delete()
-            return super().update(instance, validated_data)
+            result = super().update(instance, validated_data)
+            new_cover = validated_data.get("cover", old_cover)
+            sync_file_reference(instance, "cover", "event_cover", old_file=old_cover, new_file=new_cover)
+            text = validated_data.get("text")
+            if text is not None:
+                sync_content_image_references(instance, text, "event_attachment", old_content_html=old_text)
+            return result
 
 
 class FrontpageEventSerializer(serializers.ModelSerializer):

@@ -471,13 +471,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
                                 break
                     first_waiting.pool = new_pool
                     first_waiting.save(update_fields=["pool"])
-                    first_waiting.record_timeline_event(
-                        reason=constants.REGISTRATION_LOG_REASON.BUMP_FROM_WAITLIST,
-                        source=constants.TIMELINE_SOURCE.POOL_JOB,
-                        description=f"从等待列表自动晋级到池: {new_pool.name if new_pool else 'merged'}",
-                        old_value="waiting_list",
-                        new_value=new_pool.name if new_pool else "merged",
-                    )
                     handle_event(first_waiting, "bump")
 
     def early_bump(self, opening_pool: Pool) -> None:
@@ -496,13 +489,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
             if self.can_register(reg.user, opening_pool, future=True):
                 reg.pool = opening_pool
                 reg.save()
-                reg.record_timeline_event(
-                    reason=constants.REGISTRATION_LOG_REASON.EARLY_BUMP,
-                    source=constants.TIMELINE_SOURCE.POOL_JOB,
-                    description=f"池激活时从等待列表提前晋级到池: {opening_pool.name}",
-                    old_value="waiting_list",
-                    new_value=opening_pool.name,
-                )
                 handle_event(reg, "bump")
         self.check_for_bump_or_rebalance(opening_pool)
 
@@ -525,13 +511,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
                 if self.can_register(reg.user, pool, future=True):
                     reg.pool = pool
                     reg.save()
-                    reg.record_timeline_event(
-                        reason=constants.REGISTRATION_LOG_REASON.POOL_CREATION_BUMP,
-                        source=constants.TIMELINE_SOURCE.POOL_JOB,
-                        description=f"池容量扩展或新建时从等待列表晋级到池: {pool.name}",
-                        old_value="waiting_list",
-                        new_value=pool.name,
-                    )
                     handle_event(reg, "bump")
             self.check_for_bump_or_rebalance(pool)
 
@@ -578,13 +557,6 @@ class Event(Content, BasisModel, ObjectPermissionsModel):
             if moveable:
                 old_registration.pool = to_pool
                 old_registration.save()
-                old_registration.record_timeline_event(
-                    reason=constants.REGISTRATION_LOG_REASON.POOL_REBALANCE,
-                    source=constants.TIMELINE_SOURCE.POOL_JOB,
-                    description=f"池重新平衡: 从 {from_pool.name} 移动到 {to_pool.name}",
-                    old_value=from_pool.name,
-                    new_value=to_pool.name,
-                )
                 self.bump(to_pool=from_pool)
                 bumped = True
         return bumped
@@ -987,17 +959,9 @@ class Registration(BasisModel):
         if presence not in constants.PRESENCE_CHOICES:
             raise ValueError("Illegal presence choice")
 
-        old_presence = self.presence
         self.presence = presence
         self.handle_user_penalty(presence)
         self.save()
-        self.record_timeline_event(
-            reason=constants.REGISTRATION_LOG_REASON.PRESENCE_CHANGED,
-            source=constants.TIMELINE_SOURCE.ADMIN_ACTION,
-            description="出勤状态变更",
-            old_value=old_presence,
-            new_value=presence,
-        )
 
     def delete_presence_penalties_for_event(self) -> None:
         for penalty in self.user.penalties.filter(
@@ -1049,82 +1013,22 @@ class Registration(BasisModel):
         return self.add_to_waiting_list()
 
     def add_direct_to_pool(self, pool: Pool, **kwargs: Any) -> Registration:
-        old_pool = self.pool.name if self.pool else None
-        actor = kwargs.get("created_by")
-        is_admin = bool(kwargs.get("admin_registration_reason"))
-        is_bump = old_pool is None and self.registration_date is not None
-        result = self.set_values(
+        return self.set_values(
             pool=pool,
             registration_date=timezone.now(),
             unregistration_date=None,
             status=constants.SUCCESS_REGISTER,
             **kwargs,
         )
-        if is_admin:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.ADMIN_REGISTER,
-                source=constants.TIMELINE_SOURCE.ADMIN_ACTION,
-                description=f"管理员注册用户到池: {pool.name}",
-                old_value=old_pool or "waiting_list",
-                new_value=pool.name,
-                actor=actor,
-            )
-        elif is_bump:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.BUMP_FROM_WAITLIST,
-                source=constants.TIMELINE_SOURCE.POOL_JOB,
-                description=f"从等待列表晋级到池: {pool.name}",
-                old_value="waiting_list",
-                new_value=pool.name,
-            )
-        else:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.REGISTRATION_SUCCEEDED,
-                source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
-                description=f"成功注册到池: {pool.name}",
-                old_value=old_pool,
-                new_value=pool.name,
-            )
-        return result
 
     def add_to_waiting_list(self, **kwargs: Any) -> Registration:
-        old_pool = self.pool.name if self.pool else None
-        actor = kwargs.get("created_by")
-        is_admin = bool(kwargs.get("admin_registration_reason"))
-        is_demotion = old_pool is not None
-        result = self.set_values(
+        return self.set_values(
             pool=None,
             registration_date=timezone.now(),
             unregistration_date=None,
             status=constants.SUCCESS_REGISTER,
             **kwargs,
         )
-        if is_admin:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.ADMIN_REGISTER,
-                source=constants.TIMELINE_SOURCE.ADMIN_ACTION,
-                description="管理员将用户添加到等待列表",
-                old_value=old_pool or "unregistered",
-                new_value="waiting_list",
-                actor=actor,
-            )
-        elif is_demotion:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.MOVED_TO_WAITLIST,
-                source=constants.TIMELINE_SOURCE.POOL_JOB,
-                description=f"从池 {old_pool} 移动到等待列表",
-                old_value=old_pool,
-                new_value="waiting_list",
-            )
-        else:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.REGISTRATION_SUCCEEDED,
-                source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
-                description="成功注册到等待列表",
-                old_value=old_pool,
-                new_value="waiting_list",
-            )
-        return result
 
     def unregister(
         self,
@@ -1132,7 +1036,6 @@ class Registration(BasisModel):
         updated_by: Optional[User] = None,
         admin_unregistration_reason: str = "",
     ) -> Registration:
-        old_pool = self.pool.name if self.pool else None
         # Unfollow event
         followEvent = FollowEvent.objects.filter(
             follower=self.user, target=self.event
@@ -1147,147 +1050,16 @@ class Registration(BasisModel):
                     pk=self.pool.id
                 )
                 locked_pool.decrement()
-        result = self.set_values(
+        return self.set_values(
             pool=None,
             unregistration_date=timezone.now(),
             status=constants.SUCCESS_UNREGISTER,
             admin_unregistration_reason=admin_unregistration_reason,
             updated_by=updated_by if updated_by is not None else self.user,
         )
-        if admin_unregistration_reason:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.ADMIN_UNREGISTER,
-                source=constants.TIMELINE_SOURCE.ADMIN_ACTION,
-                description=f"管理员取消注册: {admin_unregistration_reason}",
-                old_value=old_pool or "waiting_list",
-                new_value="unregistered",
-                actor=updated_by,
-            )
-        else:
-            self.record_timeline_event(
-                reason=constants.REGISTRATION_LOG_REASON.UNREGISTRATION_SUCCEEDED,
-                source=constants.TIMELINE_SOURCE.REGISTRATION_METHOD,
-                description="用户主动取消注册",
-                old_value=old_pool or "waiting_list",
-                new_value="unregistered",
-                actor=updated_by,
-            )
-        return result
 
     def set_values(self, **kwargs: Any) -> Registration:
         for key, value in kwargs.items():
             setattr(self, key, value)
         self.save(update_fields=kwargs.keys())
         return self
-
-    _REASON_TO_LOG_TYPE: dict[str, str] = {
-        constants.REGISTRATION_LOG_REASON.USER_REGISTER: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.USER_UNREGISTER: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.REGISTRATION_PENDING: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.REGISTRATION_SUCCEEDED: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.REGISTRATION_FAILED: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.UNREGISTRATION_PENDING: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.UNREGISTRATION_SUCCEEDED: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.UNREGISTRATION_FAILED: constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS,
-        constants.REGISTRATION_LOG_REASON.BUMP_FROM_WAITLIST: constants.REGISTRATION_LOG_TYPE.BUMP,
-        constants.REGISTRATION_LOG_REASON.MOVED_TO_WAITLIST: constants.REGISTRATION_LOG_TYPE.POOL_CHANGE,
-        constants.REGISTRATION_LOG_REASON.POOL_REBALANCE: constants.REGISTRATION_LOG_TYPE.POOL_CHANGE,
-        constants.REGISTRATION_LOG_REASON.EARLY_BUMP: constants.REGISTRATION_LOG_TYPE.BUMP,
-        constants.REGISTRATION_LOG_REASON.POOL_CREATION_BUMP: constants.REGISTRATION_LOG_TYPE.BUMP,
-        constants.REGISTRATION_LOG_REASON.PAYMENT_INITIATED: constants.REGISTRATION_LOG_TYPE.PAYMENT_STATUS,
-        constants.REGISTRATION_LOG_REASON.PAYMENT_SUCCEEDED: constants.REGISTRATION_LOG_TYPE.PAYMENT_STATUS,
-        constants.REGISTRATION_LOG_REASON.PAYMENT_FAILED: constants.REGISTRATION_LOG_TYPE.PAYMENT_STATUS,
-        constants.REGISTRATION_LOG_REASON.PAYMENT_CANCELED: constants.REGISTRATION_LOG_TYPE.PAYMENT_STATUS,
-        constants.REGISTRATION_LOG_REASON.PAYMENT_REFUNDED: constants.REGISTRATION_LOG_TYPE.PAYMENT_STATUS,
-        constants.REGISTRATION_LOG_REASON.ADMIN_REGISTER: constants.REGISTRATION_LOG_TYPE.ADMIN_OPERATION,
-        constants.REGISTRATION_LOG_REASON.ADMIN_UNREGISTER: constants.REGISTRATION_LOG_TYPE.ADMIN_OPERATION,
-        constants.REGISTRATION_LOG_REASON.ADMIN_UPDATE_PAYMENT: constants.REGISTRATION_LOG_TYPE.ADMIN_OPERATION,
-        constants.REGISTRATION_LOG_REASON.PRESENCE_CHANGED: constants.REGISTRATION_LOG_TYPE.ADMIN_OPERATION,
-    }
-
-    def record_timeline_event(
-        self,
-        reason: constants.REGISTRATION_LOG_REASON,
-        source: constants.TIMELINE_SOURCE,
-        description: str = "",
-        old_value: Optional[str] = None,
-        new_value: Optional[str] = None,
-        actor: Optional[User] = None,
-    ) -> RegistrationStatusLog:
-        log_type = self._REASON_TO_LOG_TYPE.get(
-            reason, constants.REGISTRATION_LOG_TYPE.REGISTRATION_STATUS
-        )
-        return RegistrationStatusLog.objects.create(
-            registration=self,
-            event=self.event,
-            user=self.user,
-            log_type=log_type,
-            reason=reason,
-            source=source,
-            description=description,
-            old_value=old_value,
-            new_value=new_value,
-            created_by=actor,
-        )
-
-
-class RegistrationStatusLog(BasisModel):
-    """
-    Logs all status changes for a registration, including:
-    - Registration status changes (pending, success, failure)
-    - Pool changes (added to pool, moved to waiting list, bumped)
-    - Payment status changes (initiated, succeeded, failed, canceled)
-    - Admin operations (manual register/unregister, etc.)
-    """
-
-    registration = models.ForeignKey(
-        Registration,
-        related_name="timeline_events",
-        on_delete=models.CASCADE,
-    )
-    event = models.ForeignKey(
-        Event,
-        related_name="registration_status_logs",
-        on_delete=models.CASCADE,
-    )
-    user = models.ForeignKey(
-        User,
-        related_name="registration_status_logs",
-        on_delete=models.CASCADE,
-    )
-    log_type = models.CharField(
-        max_length=30,
-        choices=constants.REGISTRATION_LOG_TYPE.choices,
-        db_index=True,
-    )
-    reason = models.CharField(
-        max_length=50,
-        choices=constants.REGISTRATION_LOG_REASON.choices,
-        db_index=True,
-    )
-    description = models.TextField(blank=True, default="")
-    old_value = models.CharField(max_length=100, blank=True, null=True)
-    new_value = models.CharField(max_length=100, blank=True, null=True)
-    source = models.CharField(
-        max_length=30,
-        choices=constants.TIMELINE_SOURCE.choices,
-        default=constants.TIMELINE_SOURCE.UNKNOWN,
-        db_index=True,
-    )
-    created_by = models.ForeignKey(
-        User,
-        related_name="created_registration_status_logs",
-        on_delete=models.SET_NULL,
-        null=True,
-        blank=True,
-    )
-
-    class Meta:
-        ordering = ["created_at"]
-        indexes = [
-            models.Index(fields=["registration", "created_at"]),
-            models.Index(fields=["event", "created_at"]),
-        ]
-
-    def __str__(self) -> str:
-        return f"{self.user.username} - {self.log_type}: {self.reason}"
